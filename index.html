@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <meta name="theme-color" content="#141416"/>
 <link rel="manifest" href="manifest.webmanifest"/>
-<link rel= "icon" href="icon-192.png"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<link rel="icon" href="icon-192.png"/>
 <link rel="apple-touch-icon" href="icon-192.png"/>
 <title>Tonnetz Pad — Web Simulator</title>
 <style>
@@ -52,11 +52,19 @@
     <circle cx="430" cy="40" r="14" fill="#4a4a52" stroke="#17171a" stroke-width="1.5"/>
     <text x="430" y="42.8" text-anchor="middle" font-size="6.2" font-weight="bold" fill="#fff">MIDI</text>
   </g>
-  <g id="btn-mode" class="fbtn">
-    <circle cx="470" cy="40" r="14" fill="#1f6fe0" stroke="#17171a" stroke-width="1.5"/>
-    <text x="470" y="44.5" text-anchor="middle" font-size="12" fill="#fff">♪</text>
+  <g id="btn-ble" class="fbtn">
+    <circle cx="470" cy="40" r="14" fill="#4a4a52" stroke="#17171a" stroke-width="1.5"/>
+    <text x="470" y="42.8" text-anchor="middle" font-size="6.2" font-weight="bold" fill="#fff">BLE</text>
   </g>
-  <text x="300" y="36" text-anchor="middle" font-size="8" fill="#8a8a94">MODE · MIDI · LABEL</text>
+  <g id="btn-mode" class="fbtn">
+    <circle cx="510" cy="40" r="14" fill="#1f6fe0" stroke="#17171a" stroke-width="1.5"/>
+    <text x="510" y="44.5" text-anchor="middle" font-size="12" fill="#fff">♪</text>
+  </g>
+  <g id="btn-size" class="fbtn">
+    <circle cx="550" cy="40" r="14" fill="#c07a2e" stroke="#17171a" stroke-width="1.5"/>
+    <text id="btn-size-t" x="550" y="42.8" text-anchor="middle" font-size="5.8" font-weight="bold" fill="#fff">BIG</text>
+  </g>
+  <text x="300" y="36" text-anchor="middle" font-size="8" fill="#8a8a94">LABEL · MIDI · BLE · MODE · SIZE</text>
   <text x="608" y="392" text-anchor="end" font-size="14" font-weight="bold" fill="#c9c9d2">TONNETZ·PAD</text>
 </svg>
 <div id="status">MODE: FREE</div>
@@ -83,18 +91,26 @@
   // shared vars must exist before makeKnob() fires onChange -> updateStatus
   var AC = null, master = null, voices = {};
   var chordIv = {}; // st -> intervals of the chord being held on that key
-  // MIDI out state (Web MIDI API)
+  // MIDI out state — two independent outputs, each with its own button:
+  // MIDI = Web MIDI API (desktop Chrome/Edge/Firefox, Android Chrome 158+)
+  // BLE  = BLE-MIDI over Web Bluetooth (Chrome/Edge on Android since Chrome 56)
   var midiSupported = ('requestMIDIAccess' in navigator);
+  var bleSupported = !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+  var BLE_MIDI_SERVICE = '03b80e5a-ede8-4b33-a751-6ce34ec4c700'; // BLE MIDI service (MIDI Assoc.)
+  var BLE_MIDI_CHAR = '7772e5db-3868-4112-a1a9-f2669d106bf3';      // BLE MIDI data I/O characteristic
   var midiAccess = null, midiOuts = [], midiOn = false;
+  var bleDevice = null, bleChar = null, bleOn = false;
   var MODES = ['FREE', 'SCALE', 'CHORD'];
   var MODE_COLORS = ['#1f6fe0', '#2ea36b', '#b06fe0'];
   var TIMBRES = ['E.Piano', 'Sine', 'Triangle', 'Saw', 'Square', 'Organ', 'Brass', 'Flute', 'Bell', 'Strings', 'Bass', 'Pluck'];
   var NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
   var FLATS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
   var NAT = [0, 2, 4, 5, 7, 9, 11];
-  // black-key label mode: 0 = sharp (C♯), 1 = flat (D♭), 2 = stacked ♯ over ♭
+  // label mode: 0 = sharp (C♯), 1 = flat (D♭), 2 = stacked ♯ over ♭ — applies to
+  // every key whose SOUNDING pitch class (after transpose) is not natural
   var labelMode = 0;
   var LABEL_MODES = ['♯', '♭', '♯/♭'];
+  var bigBlack = true; // black keys drawn at full size (same parallelogram as white keys)
 
   // ---------- key field (same geometry as the front-panel SVG) ----------
   var NODES = [
@@ -108,7 +124,8 @@
   ];
   var kf = document.getElementById('keyfield');
   var keyGroups = {}; // pc -> [groups]
-  var keyLabels = []; // {el, pc}
+  var keyLabels = []; // {el, pc, x, y, black}
+  var keyShapes = []; // black keys: {x, y, body, inner} for resizing
   var lineLabels = []; // {top, bot, pc}
 
   // pitch lines + labels
@@ -141,9 +158,9 @@
       el('polygon', { points: para(x, y, 24.56, 24.56, 0.57), fill: 'none', stroke: '#e3ded2', 'stroke-width': 1, 'stroke-linejoin': 'round' }, g);
       lt = txt(g, x, y + 5.5, label, { 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 'bold', fill: '#1c1c20' });
     } else {
-      el('polygon', { points: para(x, y + 3.2, 17.81, 17.81, 0.41), fill: '#000', opacity: 0.4, 'stroke-linejoin': 'round' }, g);
-      el('polygon', { 'class': 'kbody', points: para(x, y, 17.81, 17.81, 0.41), fill: '#17171a', stroke: '#000', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }, g);
-      el('polygon', { points: para(x, y, 12.83, 12.83, 0.30), fill: '#26262c', 'stroke-linejoin': 'round' }, g);
+      var pBody = el('polygon', { 'class': 'kbody', points: para(x, y, 17.81, 17.81, 0.41), fill: '#17171a', stroke: '#000', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }, g);
+      var pIn = el('polygon', { points: para(x, y, 12.83, 12.83, 0.30), fill: '#26262c', 'stroke-linejoin': 'round' }, g);
+      keyShapes.push({ x: x, y: y, body: pBody, inner: pIn });
       lt = txt(g, x, y + 3, label, { 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 'bold', fill: '#f5f2ea' });
     }
     keyLabels.push({ el: lt, pc: pc, x: x, y: y, black: black });
@@ -166,6 +183,7 @@
   }
   NODES.filter(function (n) { return !n[3]; }).forEach(addKey);
   NODES.filter(function (n) { return n[3]; }).forEach(addKey);
+  applyKeySize(); // initial paint: big black keys + labels
 
   // ---------- speakers ----------
   var sp = document.getElementById('speakers');
@@ -325,7 +343,7 @@
       chordIv[st] = iv;
       voices[st] = [makeVoice(freq(st), AC.currentTime)];
     }
-    if (midiOn) iv.forEach(function (d) {
+    if (midiOn || bleOn) iv.forEach(function (d) {
       var s2 = st + d; if (s2 > 24) s2 -= 12;
       midiSend([0x90, midiNote(s2), 100]); // note on, ch 1, vel 100
     });
@@ -335,7 +353,7 @@
   function noteOff(st) {
     var vs = voices[st];
     if (vs) { vs.forEach(function (v) { v.stop(); }); delete voices[st]; }
-    if (midiOn && chordIv[st]) chordIv[st].forEach(function (d) {
+    if ((midiOn || bleOn) && chordIv[st]) chordIv[st].forEach(function (d) {
       var s2 = st + d; if (s2 > 24) s2 -= 12;
       midiSend([0x80, midiNote(s2), 0]);   // note off, ch 1
     });
@@ -367,39 +385,80 @@
     });
   }
 
-  // repaint every key + pitch-line label, honoring transpose AND the black-key label mode
+  // repaint every key + pitch-line label. Labels follow the SOUNDING pitch class
+  // (after transpose), not the key color: natural notes always get a plain letter;
+  // accidentals get ♯ / ♭ / stacked (C♯ over D♭) per labelMode — so a transposed
+  // white key can show C♯, and a black key sounding a natural note shows e.g. plain C.
   function applyTranspose() {
     var t = state.pitch;
     keyLabels.forEach(function (k) {
       var pc = ((k.pc + t) % 12 + 12) % 12;
       var e = k.el;
-      if (!k.black) {
-        e.setAttribute('font-size', 15); e.setAttribute('y', k.y + 5.5);
-        e.textContent = NAMES[pc];
+      var big = !k.black || bigBlack;
+      var fs = big ? 15 : 9, yb = big ? k.y + 5.5 : k.y + 3;
+      if (NAT.indexOf(pc) >= 0) {
+        e.setAttribute('font-size', fs); e.setAttribute('y', yb);
+        e.textContent = NAMES[pc]; // natural: plain letter in every mode
       } else if (labelMode === 2) {
-        // stacked full names: sharp name up, flat name down (C♯ over D♭), small font to fit the black key
-        e.setAttribute('font-size', 7); e.setAttribute('y', k.y - 2);
+        // stacked full names: sharp name up, flat name down (C♯ over D♭)
+        var sfs = big ? 10 : 7, sy = big ? k.y - 3 : k.y - 2, sdy = big ? 12 : 8.5;
+        e.setAttribute('font-size', sfs); e.setAttribute('y', sy);
         e.textContent = '';
         var t1 = el('tspan', { x: k.x, dy: 0 }, e); t1.textContent = NAMES[pc];
-        var t2 = el('tspan', { x: k.x, dy: 8.5 }, e); t2.textContent = FLATS[pc];
+        var t2 = el('tspan', { x: k.x, dy: sdy }, e); t2.textContent = FLATS[pc];
       } else {
-        e.setAttribute('font-size', 9); e.setAttribute('y', k.y + 3);
+        e.setAttribute('font-size', fs); e.setAttribute('y', yb);
         e.textContent = (labelMode === 1 ? FLATS : NAMES)[pc];
       }
     });
     lineLabels.forEach(function (l) {
-      var n = NAMES[((l.pc + t) % 12 + 12) % 12];
+      var pc = ((l.pc + t) % 12 + 12) % 12;
+      var n = (NAT.indexOf(pc) < 0 && labelMode === 1) ? FLATS[pc] : NAMES[pc];
       l.top.textContent = n; l.bot.textContent = n;
     });
   }
 
-  // ---------- MIDI out (Web MIDI API) ----------
+  // ---------- black-key size toggle: big = same parallelogram as the white keys ----------
+  function applyKeySize() {
+    keyShapes.forEach(function (s) {
+      if (bigBlack) {
+        s.body.setAttribute('points', para(s.x, s.y, 28.56, 28.56, 0.66));
+        s.inner.setAttribute('points', para(s.x, s.y, 24.56, 24.56, 0.57));
+      } else {
+        s.body.setAttribute('points', para(s.x, s.y, 17.81, 17.81, 0.41));
+        s.inner.setAttribute('points', para(s.x, s.y, 12.83, 12.83, 0.30));
+      }
+    });
+    applyTranspose();
+  }
+  function toggleSize() {
+    bigBlack = !bigBlack;
+    document.getElementById('btn-size-t').textContent = bigBlack ? 'BIG' : 'SML';
+    document.querySelector('#btn-size circle').setAttribute('fill', bigBlack ? '#c07a2e' : '#4a4a52');
+    applyKeySize();
+    updateStatus();
+  }
+
+  // ---------- MIDI out: two independent backends, one button each ----------
   function midiNote(s) {
     var n = 60 + s + state.pitch + state.octave * 12; // MIDI note: C4 = 60, same transposition as the audio
     return Math.max(0, Math.min(127, Math.round(n)));
   }
   function midiSend(msg) {
-    for (var i = 0; i < midiOuts.length; i++) { try { midiOuts[i].send(msg); } catch (e) {} }
+    var i;
+    if (midiOn) {
+      for (i = 0; i < midiOuts.length; i++) { try { midiOuts[i].send(msg); } catch (e) {} }
+    }
+    if (bleOn && bleChar) {
+      // BLE MIDI packet: header 0x80, timestamp 0x80 (play immediately), then the raw MIDI bytes
+      var pkt = new Uint8Array(2 + msg.length);
+      pkt[0] = 0x80; pkt[1] = 0x80;
+      pkt.set(msg, 2);
+      try {
+        var pr = (bleChar.writeValueWithoutResponse ? bleChar.writeValueWithoutResponse(pkt) : bleChar.writeValue(pkt));
+        if (pr && pr.catch) pr.catch(function () {});
+      } catch (e) {}
+    }
   }
   function refreshMidiOuts() {
     midiOuts = [];
@@ -407,15 +466,15 @@
   }
   function setMidiUi() {
     document.querySelector('#btn-midi circle').setAttribute('fill', midiOn ? '#2ea36b' : '#4a4a52');
+    document.querySelector('#btn-ble circle').setAttribute('fill', bleOn ? '#0e8a8a' : '#4a4a52');
   }
+  function midiAllOff() {
+    midiSend([0xB0, 120, 0]); // all sound off
+    midiSend([0xB0, 123, 0]); // all notes off
+  }
+  // Web MIDI button: desktop/laptop MIDI (USB, Bluetooth MIDI adapters), never touches Bluetooth chooser
   function toggleMidi() {
-    if (midiOn) {
-      midiSend([0xB0, 120, 0]); // all sound off
-      midiSend([0xB0, 123, 0]); // all notes off
-      midiOn = false;
-      setMidiUi(); updateStatus();
-      return;
-    }
+    if (midiOn) { midiAllOff(); midiOn = false; setMidiUi(); updateStatus(); return; }
     if (!midiSupported) { updateStatus(); return; } // status bar explains
     navigator.requestMIDIAccess({ sysex: false }).then(function (acc) {
       midiAccess = acc;
@@ -424,6 +483,35 @@
       midiOn = true;
       setMidiUi(); updateStatus();
     }).catch(function () { midiOn = false; setMidiUi(); updateStatus(); });
+  }
+  // BLE button: BLE-MIDI receiver chosen via the Web Bluetooth chooser (Android-friendly)
+  function bleConnect() {
+    // chooser filtered on the BLE MIDI service; fall back to "all devices" if the
+    // filter matches nothing (some peripherals don't advertise the service UUID)
+    var p = navigator.bluetooth.requestDevice({
+      filters: [{ services: [BLE_MIDI_SERVICE] }],
+      optionalServices: [BLE_MIDI_SERVICE]
+    }).catch(function () {
+      return navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [BLE_MIDI_SERVICE] });
+    });
+    return p.then(function (dev) {
+      bleDevice = dev;
+      dev.addEventListener('gattserverdisconnected', function () {
+        bleChar = null; bleOn = false;
+        setMidiUi(); updateStatus();
+      });
+      return dev.gatt.connect()
+        .then(function (server) { return server.getPrimaryService(BLE_MIDI_SERVICE); })
+        .then(function (svc) { return svc.getCharacteristic(BLE_MIDI_CHAR); })
+        .then(function (ch) { bleChar = ch; });
+    });
+  }
+  function toggleBle() {
+    if (bleOn) { midiAllOff(); bleOn = false; setMidiUi(); updateStatus(); return; }
+    if (!bleSupported) { updateStatus(); return; } // status bar explains
+    (bleChar ? Promise.resolve() : bleConnect())
+      .then(function () { bleOn = true; setMidiUi(); updateStatus(); })
+      .catch(function () { bleOn = false; setMidiUi(); updateStatus(); });
   }
 
   // ---------- black-key label mode ----------
@@ -439,15 +527,21 @@
   // ---------- buttons + status ----------
   document.getElementById('btn-mode').addEventListener('click', cycleMode);
   document.getElementById('btn-midi').addEventListener('click', toggleMidi);
+  document.getElementById('btn-ble').addEventListener('click', toggleBle);
   document.getElementById('btn-label').addEventListener('click', cycleLabel);
+  document.getElementById('btn-size').addEventListener('click', toggleSize);
   function updateStatus() {
     var s = 'MODE: ' + MODES[state.mode]
       + ' · OCTAVE ' + (state.octave > 0 ? '+' : '') + state.octave
       + ' · PITCH ' + (state.pitch > 0 ? '+' : '') + state.pitch + ' st'
       + ' · ' + TIMBRES[state.timbre]
       + ' · VOL ' + Math.round(state.volume) + '%'
-      + ' · MIDI ' + (!midiSupported ? 'unsupported — use Chrome/Edge/Firefox' : (midiOn ? 'ON · ' + midiOuts.length + ' out' : 'off'))
-      + ' · KEY ' + LABEL_MODES[labelMode];
+      + ' · MIDI ' + (!midiSupported ? 'n/a (use Chrome/Edge desktop, or Android Chrome 158+)'
+        : (midiOn ? 'ON · ' + midiOuts.length + ' out' + (midiOuts.length === 0 ? ' — none found' : '') : 'off'))
+      + ' · BLE ' + (!bleSupported ? 'n/a'
+        : (bleOn ? 'ON · ' + ((bleDevice && bleDevice.name) || 'device') : 'off'))
+      + ' · KEY ' + LABEL_MODES[labelMode]
+      + ' · KEYS ' + (bigBlack ? 'BIG' : 'SML');
     status.textContent = s;
   }
   updateStatus();
