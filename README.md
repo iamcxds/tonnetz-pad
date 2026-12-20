@@ -1,7 +1,5 @@
 # Tonnetz Pad — 25-Key Parallelogram Keypad Design Spec
 
-![Tonnetz Pad](tonnetz-pad-25-key-parallelogram-front-panel-svg.png)
-
 A Cubyfun EasyPlay-style keypad whose **25 keys are identical parallelograms
 placed on your Tonnetz grid's 25 nodes**, so the physical layout *is* the
 harmony: chords are triangles, scales are paths. Each key's **top and bottom
@@ -60,9 +58,12 @@ graphics.)*
   directions.
 - **White keys**: ivory parallelograms (`#f5f2ea`) with an inner outline
   (×0.86 of the shape, stroke `#e3ded2`) — the visual floor of the keybed.
-- **Black keys (♯)**: the *same* parallelogram shrunk (×0.62) drawn **on top**
-  with a drop shadow (+3.2 y) and a domed highlight (×0.72 of the black shape)
-  → smaller, darker, raised — exactly the piano black-key feel over white keys.
+- **Black keys (♯)**: by default the *same full-size* parallelogram as the white
+  keys (28.56 half-width), drawn **on top** in dark `#17171a` with an inner
+  highlight (×0.86), no drop shadow (a shadow would spill over the white keys)
+  — all 25 keys congruent and equally tappable. The SIZE button toggles back to
+  the classic piano look: same parallelogram shrunk (×0.62 → 17.81 half-width)
+  with domed highlight (×0.72 of the black shape).
 - Note name printed inside each key (dark on white, light on black).
   Legend top-left: vertical line = chromatic pitch, left → right.
 - Actuation: each hexagon is a keycap on a tactile switch (silicone membrane),
@@ -78,8 +79,12 @@ graphics.)*
     both centered at x=566 (y=110 / y=250).
   Each knob has its name above and a sub-label below.
 - **Speaker grilles** (5 bars) at the bottom of each side column.
-- **Top-right: one accent function key** — blue ♪ MODE (free → scale-highlight →
-  chord-play); the MODE caption sits top-center.
+- **Top-center: five accent function keys** at x = 240/280/320/360/400, y = 40
+  — purple ♯ LABEL, grey **MIDI** (Web MIDI on/off), grey **BLE** (BLE-MIDI via
+  Web Bluetooth on/off — separate button, never triggered implicitly), blue ♪
+  MODE, orange BIG/SML SIZE; the LABEL · MIDI · BLE · MODE · SIZE caption sits
+  top-left (x = 150). Centered placement keeps the row clear of the TIMBRE knob
+  label at (566, 52), which the old top-right row (up to x = 564) covered.
 - Body ≈ **320 × 210 mm** dark ABS; USB-C + LiPo inside.
 - Placement is collision-checked: the key field (`translate(76,24)
   scale(1.33)`, panel x ≈ 118–513) clears all four knobs, both grilles, the
@@ -105,7 +110,7 @@ graphics.)*
   with the keys in the seams).
 - Instead, **one vertical line per key column** is printed behind the keys
   (`#pitch-lines` group): x = 60…300 step 10, spanning grid y = 36…268 (short
-  enough to clear the MODE key at the top). Since x encodes
+  enough to clear the three function keys at the top). Since x encodes
   chromatic pitch (60=C, 70=C♯, … 170=B, 180=C, … 300=C), the lines read
   **left → right = ascending pitch** — and each key's top/bottom corners
   touch its own line (§2).
@@ -114,11 +119,14 @@ graphics.)*
   vs. sharp lines (w 1, `#45454e`); the three C columns (x = 60, 180, 300)
   are brightest (w 2.8, `#82828c`).
 - Each line gets a tiny note-name label at **both ends**: `#pitch-labels-top`
-  (grid y = 31, just above the line tops, clear of the top black-key row) and
-  `#pitch-labels` (grid y = 274, at the feet). Naturals brighter, C bold.
+  (grid y = 31) and `#pitch-labels` (grid y = 274, at the feet). Naturals brighter,
+  C bold. With full-size black keys the top row of keys (top edge grid y = 21.44)
+  overlaps y = 31, so both label groups are appended **after** the keys in the
+  key-field group and paint on top of the black keys (light grey on `#17171a`
+  stays readable).
 - The former top-left legend (pitch-explanation words) is **removed** — the
-  note labels on the lines carry that meaning now. The MODE
-  caption sits right of the three buttons.
+  note labels on the lines carry that meaning now. The LABEL · MIDI · BLE ·
+  MODE · SIZE caption sits top-left (x = 150).
 - The key field is mapped with `translate(76,24) scale(1.33)`, which keeps
   every key and line clear of the buttons, both knobs, the speaker grilles
   and the branding (verified geometrically: rightmost key corner at panel
@@ -151,7 +159,7 @@ The front-panel SVG is your flat file with labeled groups where it matters:
   **first**, so they render behind the keys; then the keys as
   plain inline `<polygon>` elements — every key is a 4-point parallelogram
   whose 1st and 3rd points are `(x, y∓28.56)`, i.e. exactly on the pitch line
-  (white = outer + inner outline; black = shadow + body + dome), then the key
+  (white = outer + inner outline; black = body + dome, no shadow), then the key
   `<text>` labels at the node centers.
 - To **move a key**, edit its polygon `points` and its label `x`/`y` together
   (same grid coordinates). To restyle the pitch lines, edit the
@@ -159,7 +167,7 @@ The front-panel SVG is your flat file with labeled groups where it matters:
 - Outside the key field (panel coordinates, 0–640 × 0–420): the four equal
   knobs — OCTAVE (68,110) and PITCH (68,250) on the left, TIMBRE (566,110)
   and VOLUME (566,250) on the right, each with name + sub-label — the
-  MODE button (top-right) and caption (top-center), speaker grilles
+  five function buttons (top-center) and caption (top-left), speaker grilles
   (bottom of each side column), and TONNETZ·PAD branding (bottom-right) are
   plain top-level elements.
 
@@ -177,3 +185,67 @@ MODE cycles FREE → SCALE (natural keys glow blue, sharps dim; button and statu
 bar show the mode) → CHORD, where pressing a key really **plays its triad** —
 major on white keys, minor on black keys — and the triad's keys are outlined
 in yellow on the pad. The REC/PLAY loop buttons were removed.
+Notes are **gated**: key-down (`pointerdown`) starts the note, key-up /
+pointer-cancel stops it (release fades the gain over 0.25 s — 0.3 s for
+E.Piano — and sources stop 0.05 s after the fade ends). Pluck / Bell have a
+fixed natural decay baked into the envelope (0.7 / 1.4 s); the other timbres
+sustain at full level until key-up. **E.Piano** is a Rhodes-style tine model
+(not a pluck): six slightly stretched sine partials (1, 2.005, 3.02, 4.18,
+6.3, 10.4) each with its own exponential decay (tau 1.6 s … 45 ms, so the
+tone mellows like a real tine), a 50 ms hammer-noise burst through a bandpass
+at ~5f, a per-voice random velocity (0.85–1.0) and a few cents of random
+detune per partial, plus a soft 5.8 Hz tremolo fading in after 0.5 s; the
+master envelope rings ~5 s (`setTargetAtTime`, tau 1.6) instead of dying in
+0.7 s, and release is a 0.3 s damper fade. Right-click is suppressed on the
+pad (`oncontextmenu`) so playing two keys at once never opens the browser menu.
+
+## 9. PWA packaging + MIDI output
+
+- The simulator ships as an installable **PWA**: `manifest.webmanifest`
+  (name "Tonnetz Pad", `display: standalone`, theme `#141416`, icons
+  192/512/maskable-512 PNG) + `sw.js` **v3** (registered from
+  `index.html`, guarded so local previews don't break): precaches each asset
+  *individually* — v1's `cache.addAll()` was atomic, so one missing file aborted
+  the whole install and offline never worked — plus network-first navigations
+  with a cached `index.html` fallback and cache-first + runtime caching for
+  assets; `skipWaiting` + `clients.claim` make the first load offline-ready.
+  Bump the `CACHE` name on every deploy + `<link rel="icon"
+  href="icon-192.png"/>` so browsers pick up the app icon as favicon. Must be served over
+  **HTTPS**; on Android, Chrome → ⋮ → **Install app** gives a home-screen app
+  that opens instantly (offline too).
+- **MIDI out**: the MIDI button in the top-center row (grey → green when
+  on). Uses the **Web MIDI API** (`navigator.requestMIDIAccess`): on enable it
+  requests permission, sends Note On `0x90` (ch 1, vel 100) on every key press
+  and Note Off `0x80` on release to **all** connected MIDI outputs — in CHORD
+  mode every triad note is sent. MIDI note = 60 (C4) + column + PITCH +
+  OCTAVE·12, clamped 0–127. Hot-plug is handled via `onstatechange`; toggling
+  off sends All Sound Off (CC 120) + All Notes Off (CC 123). If the browser has
+  no Web MIDI, the status bar says so.
+- Web MIDI support (caniuse, checked Nov 2026): Chrome/Edge/Opera/Samsung
+  Internet on Windows, macOS, Linux, ChromeOS; **Firefox 108+** desktop;
+  **Chrome for Android only from v158**; NOT Firefox for Android, NOT Safari/iOS.
+- **Two separate MIDI buttons** (no implicit fallback): **MIDI** = Web MIDI only
+  (`requestMIDIAccess`, sends to all outputs, hot-plug via `onstatechange`);
+  **BLE** = BLE-MIDI over Web Bluetooth only, opened explicitly via the device
+  chooser (service `03B80E5A-EDE8-4B33-A751-6CE34EC4C700`, characteristic
+  `7772E5DB-3868-4112-A1A9-F2669D106BF3`, `acceptAllDevices` fallback); each MIDI
+  message is written as a BLE-MIDI packet `[0x80, 0x80, …bytes]` (header + timestamp
+  0 = immediate) via `writeValueWithoutResponse` when available. Web Bluetooth
+  works on Chrome/Edge Android since Chrome 56, over HTTPS, from the button tap.
+  Either or both can be on at once; `gattserverdisconnected` turns BLE off cleanly.
+  Status bar shows `MIDI ON · n out` / `MIDI off` / `MIDI n/a …` and
+  `BLE ON · <device>` / `BLE off` / `BLE n/a`.
+- **Note-label toggle** (purple ♯ button, top-center row): cycles ♯ (C♯…) →
+  ♭ (D♭…) → stacked full names **sharp over flat** (C♯ over D♭, two tspans).
+  The mode applies to the **sounding pitch class after transpose, not the key
+  color**: natural notes always show a plain letter; only accidental notes get
+  ♯/♭/stacked — so a transposed white key can show C♯, and a black key sounding
+  a natural note shows plain C/D/…. Pitch-line labels follow the same rule
+  (♭ mode switches accidental lines to flat names). Font sizes: full-size keys
+  15 single / 10 stacked (bounds −10.5…+11.5, width ~17 vs key 57×57); shrunk
+  black keys 9 single / 7 stacked (bounds −7.25…+8.25, width ~12 vs 35.6).
+  Status bar shows the mode (`KEY ♯` / `KEY ♭` / `KEY ♯/♭`).
+- **Key-size toggle** (orange BIG/SML button, top-center row): black keys default to
+  **BIG** (identical 28.56-half parallelogram as white keys, highlight ×0.86, no
+  shadow); SML restores the shrunk piano-style black keys (17.81 half,
+  highlight ×0.72). Status bar shows `KEYS BIG` / `KEYS SML`.
