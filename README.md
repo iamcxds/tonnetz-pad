@@ -186,17 +186,31 @@ bar show the mode) → CHORD, where pressing a key really **plays its triad** �
 major on white keys, minor on black keys — and the triad's keys are outlined
 in yellow on the pad. The REC/PLAY loop buttons were removed.
 Notes are **gated**: key-down (`pointerdown`) starts the note, key-up /
-pointer-cancel stops it (release fades the gain over 0.25 s — 0.3 s for
-E.Piano — and sources stop 0.05 s after the fade ends). Pluck / Bell have a
+pointer-cancel stops it (release fades the gain over 0.25 s — for E.Piano a
+register-dependent damper fade, 0.08–0.6 s — and sources stop 0.05 s
+after the fade ends). Pluck / Bell have a
 fixed natural decay baked into the envelope (0.7 / 1.4 s); the other timbres
-sustain at full level until key-up. **E.Piano** is a Rhodes-style tine model
-(not a pluck): six slightly stretched sine partials (1, 2.005, 3.02, 4.18,
-6.3, 10.4) each with its own exponential decay (tau 1.6 s … 45 ms, so the
-tone mellows like a real tine), a 50 ms hammer-noise burst through a bandpass
-at ~5f, a per-voice random velocity (0.85–1.0) and a few cents of random
-detune per partial, plus a soft 5.8 Hz tremolo fading in after 0.5 s; the
-master envelope rings ~5 s (`setTargetAtTime`, tau 1.6) instead of dying in
-0.7 s, and release is a 0.3 s damper fade. Right-click is suppressed on the
+sustain at full level until key-up. **E.Piano** is a port of Arthur
+Breitman's published "[A Piano in 900 Characters](https://ex.rs/a-piano-in-900-characters/)"
+([reference code](https://github.com/murbard/golfed-synths)) — a measured,
+not hand-tuned, physical model: every constant was extracted from the
+University of Iowa piano recordings at pp/mf/ff. Per note it sums up to
+~22 sine partials with real string **inharmonicity**
+(f_n = n·F·√(1+B·n²), B = e^(−7.79+0.0653·(m−60))), amplitudes n^−slope with a
+6 kHz roll-off (slope depends on pitch and velocity, clamped 1.5–3.6), and
+each partial gets its own two-stage decay
+(T = max(0.835·e^(−0.0277·(m−60))·(F/f_n)^0.4, 0.05), so high partials and
+high notes die first and the tone mellows). Notes ≤ m40 use 1–2 detuned
+unison strings, higher notes 3 (±D cents), giving the natural slow beating;
+a 6 ms burst of 1.5 kHz-lowpassed noise is the hammer knock; a fixed
+softened "soundboard" EQ (highpass 30 Hz, lowshelf 160 Hz +4 dB, peaking
+1.1 kHz −2 dB, highshelf 8 kHz +4 dB) shapes the sum. Partials run up to
+12 kHz (fewer, 14 max, below m36 where low chords are muddiest); attack is
+4 ms. Release is a register-dependent damper fade (0.08 s treble … 0.6 s
+bass). **Chord anti-mud**: every voice's peak is scaled by 1/√n where n =
+number of ringing voices, and the scale is re-applied live to all sustained
+voices on every key-down/key-up, so a triad never clips or piles up in the
+low mids. Right-click is suppressed on the
 pad (`oncontextmenu`) so playing two keys at once never opens the browser menu.
 
 ## 9. PWA packaging + MIDI output

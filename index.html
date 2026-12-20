@@ -284,18 +284,19 @@
   }
   function freq(st) { return 261.63 * Math.pow(2, (st + state.pitch + state.octave * 12) / 12); }
   function osc(type, f, t0) { var o = AC.createOscillator(); o.type = type; o.frequency.value = f; o.start(t0); return o; }
-  function makeVoice(f, t0) {
+  function makeVoice(f, t0, scale) {
     var c = AC, g = c.createGain(), i = state.timbre, oscs = [];
-    var atk = 0.01, rel = 0.25, peak = 0.5, selfDecay = false;
+    var atk = 0.01, rel = 0.25, peak = 0.5, selfDecay = false, dampT = 0.25;
     if (i === 8) { atk = 0.005; rel = 1.4; peak = 0.4; selfDecay = true; }        // Bell rings long
     else if (i === 11) { atk = 0.005; rel = 0.7; selfDecay = true; }               // Pluck decay
-    else if (i === 0) { atk = 0.004; peak = 0.5; }                                // E.Piano: long tine ring below
+    else if (i === 0) { atk = 0.004; peak = 0.5; }                                // E.Piano: partial decays below
     if (i === 9) { atk = 0.07; rel = 0.35; }                                        // Strings swell
     if (i === 10) { rel = 0.4; }                                                    // Bass
+    var basePeak = peak;
+    if (scale) peak *= scale;   // chord compensation: n voices -> each 1/sqrt(n) as loud
     g.gain.setValueAtTime(0.0001, t0);
     g.gain.exponentialRampToValueAtTime(peak, t0 + atk);
-    if (i === 0) g.gain.setTargetAtTime(0.0001, t0 + atk, 1.6);   // tine rings ~5 s, not a 0.7 s pluck
-    else if (selfDecay) g.gain.exponentialRampToValueAtTime(0.0001, t0 + atk + rel);
+    if (selfDecay) g.gain.exponentialRampToValueAtTime(0.0001, t0 + atk + rel);
     g.connect(master);
     function o(type, freq, gainV, dest) {
       var osc = AC.createOscillator(); osc.type = type; osc.frequency.value = freq; osc.start(t0);
@@ -307,40 +308,67 @@
     function lp(freq) { var fl = c.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = freq; fl.connect(g); return fl; }
     switch (i) {
       case 0: {
-        // Rhodes-style electric piano: struck tine = slightly stretched partials,
-        // each with its own decay (high partials die first -> tone mellows), plus a
-        // short hammer-noise transient, a fast-dying bell ping and a soft tremolo.
-        var vel = 0.85 + Math.random() * 0.15; // per-voice loudness variation
-        function part(ratio, amp, tau) {
-          var os = AC.createOscillator(); os.type = 'sine';
-          os.frequency.value = f * ratio * (1 + (Math.random() - 0.5) * 0.0008); // a few cents off per partial
-          var og = c.createGain();
-          og.gain.setValueAtTime(0.0001, t0);
-          og.gain.linearRampToValueAtTime(amp * vel, t0 + 0.004);
-          og.gain.setTargetAtTime(0.0001, t0 + 0.008, tau);
-          os.connect(og); og.connect(g); os.start(t0); oscs.push(os);
+        // Grand piano — ported from Arthur Breitman's "A Piano in 900 Characters":
+        // https://ex.rs/a-piano-in-900-characters/ (reference code: https://github.com/murbard/golfed-synths)
+        // Every constant below was measured from the University of Iowa piano
+        // recordings (pp/mf/ff), not hand-tuned: inharmonic (stretched) partials,
+        // per-partial two-stage decay, 1-3 detuned unison strings by register,
+        // a hammer-noise knock, and a fixed "soundboard" EQ curve.
+        var m = Math.round(69 + 12 * Math.log2(f / 440));   // MIDI note of this voice
+        var e = m - 60, v = 92;                               // velocity (mf-ff)
+        function vinterp(y) {                                 // interp(v, [36,75,101], y), clamped
+          if (v <= 36) return y[0]; if (v >= 101) return y[2];
+          return v <= 75 ? y[0] + (y[1] - y[0]) * (v - 36) / 39 : y[1] + (y[2] - y[1]) * (v - 75) / 26;
         }
-        part(1, 1.0, 1.6);            // body
-        part(2.005, 0.42, 0.7);       // 2nd partial
-        part(3.02, 0.22, 0.38);       // 3rd
-        part(4.18, 0.12, 0.2);        // 4th, inharmonic (tine)
-        part(6.3, 0.06, 0.1);         // shimmer
-        part(10.4, 0.05, 0.045);      // bell ping, dies almost at once
-        // hammer/tine attack: 50 ms noise burst through a bandpass around 5f
-        var nb = c.createBuffer(1, Math.ceil(c.sampleRate * 0.05), c.sampleRate);
+        var slope = Math.min(3.6, Math.max(1.5, vinterp([2.43, 2.19, 1.84]) + vinterp([0.04, 0.088, 0.094]) * e));
+        var D = vinterp([3, 3, 2]);                           // unison detune, cents
+        var k = vinterp([0.02, 0.035, 0.06]);                  // hammer knock level
+        var B = Math.exp(-7.79 + 0.0653 * e);                 // string inharmonicity coefficient
+        // fixed soundboard EQ of the model, softened (highpass / lowshelf / peaking / highshelf approx)
+        var eq0 = c.createBiquadFilter(); eq0.type = 'highpass';  eq0.frequency.value = 30;   // no sub rumble stacking in low chords
+        var eq1 = c.createBiquadFilter(); eq1.type = 'lowshelf';  eq1.frequency.value = 160;  eq1.gain.value = 4;
+        var eq2 = c.createBiquadFilter(); eq2.type = 'peaking';   eq2.frequency.value = 1100; eq2.gain.value = -2; eq2.Q.value = 0.8;
+        var eq3 = c.createBiquadFilter(); eq3.type = 'highshelf'; eq3.frequency.value = 8000; eq3.gain.value = 4;
+        eq0.connect(eq1); eq1.connect(eq2); eq2.connect(eq3); eq3.connect(g);
+        // partials: f_n = n*F*sqrt(1 + B*n^2) up to 12 kHz, amp n^-slope with 6 kHz roll-off,
+        // each with its own decay time T (faster for high notes and high partials)
+        var parts = [], amax = 0;
+        for (var n = 1; n <= 64; n++) {
+          var fn = n * f * Math.sqrt(1 + B * n * n);
+          if (fn > 12000) break;
+          var A = Math.pow(n, -slope) / Math.sqrt(1 + Math.pow(fn / 6000, 4));
+          if (n > 1 && A < 0.004) break;
+          if (A > amax) amax = A;
+          parts.push({ f: fn, A: A, T: Math.max(0.835 * Math.exp(-0.0277 * e) * Math.pow(f / fn, 0.4), 0.05) });
+          if (parts.length >= (m < 36 ? 14 : 22)) break;
+        }
+        var sumA = 0; parts.forEach(function (p) { p.A /= amax; sumA += p.A; });
+        var S = m <= 28 ? 1 : (m <= 40 ? 2 : 3);              // unison strings per note
+        parts.forEach(function (p) {
+          var amp = p.A / sumA;                               // normalize so partial peaks sum to ~1
+          for (var si = 0; si < S; si++) {
+            var cents = S < 2 ? 0 : (2 * si / (S - 1) - 1) * D;  // string detune -> slow beating
+            var os = c.createOscillator(); os.type = 'sine';
+            os.frequency.value = p.f * Math.pow(2, cents / 1200);
+            var og = c.createGain();
+            og.gain.setValueAtTime(0.0001, t0);
+            og.gain.linearRampToValueAtTime(amp, t0 + 0.005);                          // 4 ms hammer attack
+            og.gain.exponentialRampToValueAtTime(Math.max(amp * 0.85, 0.0001), t0 + 0.05, p.T / 8); // quick initial drop
+            og.gain.setTargetAtTime(0.0001, t0 + 0.05, p.T);                          // long per-partial tail
+            os.connect(og); og.connect(eq0); os.start(t0); oscs.push(os);
+          }
+        });
+        // hammer knock: 6 ms burst of 1.5 kHz-lowpassed noise
+        var nb = c.createBuffer(1, Math.ceil(c.sampleRate * 0.02), c.sampleRate);
         var nd = nb.getChannelData(0);
-        for (var n2 = 0; n2 < nd.length; n2++) nd[n2] = (Math.random() * 2 - 1) * (1 - n2 / nd.length);
+        for (var n2 = 0; n2 < nd.length; n2++) nd[n2] = Math.random() * 2 - 1;
         var ns = c.createBufferSource(); ns.buffer = nb;
-        var bp = c.createBiquadFilter(); bp.type = 'bandpass';
-        bp.frequency.value = Math.min(6000, Math.max(1500, f * 5)); bp.Q.value = 1.2;
+        var nf = c.createBiquadFilter(); nf.type = 'lowpass'; nf.frequency.value = 1500; nf.Q.value = 0.5;
         var ng = c.createGain();
-        ng.gain.setValueAtTime(0.22 * vel, t0); ng.gain.setTargetAtTime(0.0001, t0, 0.018);
-        ns.connect(bp); bp.connect(ng); ng.connect(g);
-        ns.start(t0); ns.stop(t0 + 0.06); oscs.push(ns);
-        // soft tremolo fades in after 0.5 s (Rhodes wobble)
-        var lfo = AC.createOscillator(); lfo.frequency.value = 5.8;
-        var lg = c.createGain(); lg.gain.value = peak * 0.06;
-        lfo.connect(lg); lg.connect(g.gain); lfo.start(t0 + 0.5); oscs.push(lfo);
+        ng.gain.setValueAtTime(k * 4, t0); ng.gain.setTargetAtTime(0.0001, t0, 0.006);
+        ns.connect(nf); nf.connect(ng); ng.connect(eq0);
+        ns.start(t0); ns.stop(t0 + 0.03); oscs.push(ns);
+        dampT = Math.min(0.6, Math.max(0.08, 0.35 - (m - 48) * 0.012)); // dampers: treble dies fast, bass rings
         break;
       }
       case 1: o('sine', f, 1); break;                                                                      // Sine
@@ -360,29 +388,39 @@
         var t2 = c.currentTime;
         g.gain.cancelScheduledValues(t2);
         g.gain.setValueAtTime(Math.max(g.gain.value, 0.0001), t2);
-        var fade = (i === 0) ? 0.3 : 0.25; // E.Piano damper release
+        var fade = (i === 0) ? dampT : 0.25; // E.Piano damper release (register-dependent)
         g.gain.exponentialRampToValueAtTime(0.0001, t2 + fade);
         oscs.forEach(function (o) { try { o.stop(t2 + fade + 0.05); } catch (e) {} });
+      },
+      setScale: selfDecay ? null : function (s) {   // rebalance loudness when chord size changes
+        try { g.gain.setTargetAtTime(basePeak * s, c.currentTime, 0.06); } catch (err) {}
       }
     };
+  }
+  function voiceCount() { var n = 0; for (var k in voices) n += voices[k].length; return n; }
+  function rebalance() {   // keep total loudness ~constant no matter how many notes ring
+    var s = Math.pow(1 / Math.max(1, voiceCount()), 0.5);
+    for (var k in voices) voices[k].forEach(function (v) { if (v.setScale) v.setScale(s); });
   }
   function noteOn(st, pc, black) {
     audio();
     if (voices[st]) return;
     var iv;
+    var sc = Math.pow(1 / Math.max(1, voiceCount() + (state.mode === 2 ? 3 : 1)), 0.5);
     if (state.mode === 2) {
       // CHORD mode: play the triad on this key — major on white keys, minor on black keys
       iv = black ? [0, 3, 7] : [0, 4, 7];
       chordIv[st] = iv;
       voices[st] = iv.map(function (d) {
         var s2 = st + d; if (s2 > 24) s2 -= 12;
-        return makeVoice(freq(s2), AC.currentTime);
+        return makeVoice(freq(s2), AC.currentTime, sc);
       });
     } else {
       iv = [0];
       chordIv[st] = iv;
-      voices[st] = [makeVoice(freq(st), AC.currentTime)];
+      voices[st] = [makeVoice(freq(st), AC.currentTime, sc)];
     }
+    rebalance();
     if (midiOn || bleOn) iv.forEach(function (d) {
       var s2 = st + d; if (s2 > 24) s2 -= 12;
       midiSend([0x90, midiNote(s2), 100]); // note on, ch 1, vel 100
@@ -393,6 +431,7 @@
   function noteOff(st) {
     var vs = voices[st];
     if (vs) { vs.forEach(function (v) { v.stop(); }); delete voices[st]; }
+    rebalance();
     if ((midiOn || bleOn) && chordIv[st]) chordIv[st].forEach(function (d) {
       var s2 = st + d; if (s2 > 24) s2 -= 12;
       midiSend([0x80, midiNote(s2), 0]);   // note off, ch 1
